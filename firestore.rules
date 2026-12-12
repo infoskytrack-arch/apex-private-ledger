@@ -1,0 +1,361 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Core Security Primitives
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userProfilePath(userId) {
+      return /databases/$(database)/documents/users/$(userId);
+    }
+
+    function clientDocPath(userId, clientId) {
+      return /databases/$(database)/documents/users/$(userId)/clients/$(clientId);
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // ---------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['userId', 'businessName', 'upiId', 'nextLedgerSeq', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'businessName', 'upiId', 'nextLedgerSeq', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && data.businessName is string
+        && data.businessName.size() <= 80
+        && data.upiId is string
+        && data.upiId.size() <= 80
+        && data.upiId.matches('^$|^[a-zA-Z0-9.\\-_]{2,64}@[a-zA-Z0-9]{2,32}$')
+        && data.nextLedgerSeq is int
+        && data.nextLedgerSeq >= 1001
+        && data.nextLedgerSeq <= 99999999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQrAsset(data, userId) {
+      return data.keys().hasAll(['userId', 'qrDataUrl', 'fileName', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'qrDataUrl', 'fileName', 'updatedAt'])
+        && data.userId is string
+        && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && data.qrDataUrl is string
+        && data.qrDataUrl.size() <= 200000
+        && (data.qrDataUrl == '' || data.qrDataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$'))
+        && data.fileName is string
+        && data.fileName.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBankAccount(data, userId, bankId) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'type', 'accountHint', 'isDefault', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'name', 'type', 'accountHint', 'isDefault', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == bankId
+        && data.userId is string
+        && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && data.name is string
+        && data.name.size() >= 1 && data.name.size() <= 60
+        && data.type is string
+        && data.type.size() <= 10
+        && data.type in ['bank', 'upi', 'cash']
+        && data.accountHint is string
+        && data.accountHint.size() <= 40
+        && data.isDefault is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClientLedger(data, userId, clientId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'ledgerId', 'fullName', 'mobile', 'email',
+          'principalAmount', 'interestRate', 'disbursedAt', 'repaymentMode',
+          'clientUpiId', 'totalPaid', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'ledgerId', 'fullName', 'mobile', 'email',
+          'principalAmount', 'interestRate', 'durationDays', 'disbursedAt', 'repaymentMode',
+          'clientUpiId', 'totalPaid', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == clientId
+        && data.userId is string
+        && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && data.ledgerId is string
+        && data.ledgerId.size() >= 8 && data.ledgerId.size() <= 16
+        && data.ledgerId.matches('^SKY-[0-9]{4,8}$')
+        && data.fullName is string
+        && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.mobile is string
+        && data.mobile.size() == 10
+        && data.mobile.matches('^[0-9]{10}$')
+        && data.email is string
+        && data.email.size() <= 120
+        && data.principalAmount is number
+        && data.principalAmount > 0 && data.principalAmount <= 100000000
+        && data.interestRate is number
+        && data.interestRate >= 0 && data.interestRate <= 100
+        && (!('durationDays' in data) || (data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 3650))
+        && data.disbursedAt is string
+        && data.disbursedAt.size() >= 10 && data.disbursedAt.size() <= 40
+        && data.repaymentMode is string
+        && data.repaymentMode.size() <= 10
+        && data.repaymentMode in ['UPI', 'Cash']
+        && data.clientUpiId is string
+        && data.clientUpiId.size() <= 80
+        && data.totalPaid is number
+        && data.totalPaid >= 0 && data.totalPaid <= 1000000000
+        && data.status is string
+        && data.status.size() <= 12
+        && data.status in ['active', 'settled']
+        && data.notes is string
+        && data.notes.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data, userId, paymentId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'clientId', 'ledgerId', 'clientName',
+          'amount', 'bankId', 'bankName', 'paymentDate', 'note', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'clientId', 'ledgerId', 'clientName',
+          'amount', 'bankId', 'bankName', 'paymentDate', 'note', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == paymentId
+        && data.userId is string
+        && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.clientId)
+        && data.ledgerId is string
+        && data.ledgerId.size() >= 8 && data.ledgerId.size() <= 16
+        && data.ledgerId.matches('^SKY-[0-9]{4,8}$')
+        && data.clientName is string
+        && data.clientName.size() >= 2 && data.clientName.size() <= 100
+        && data.amount is number
+        && data.amount > 0 && data.amount <= 100000000
+        && isValidId(data.bankId)
+        && data.bankName is string
+        && data.bankName.size() >= 1 && data.bankName.size() <= 60
+        && data.paymentDate is string
+        && data.paymentDate.size() >= 10 && data.paymentDate.size() <= 40
+        && data.note is string
+        && data.note.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // 1. User Profile & Settings (/users/{userId})
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().nextLedgerSeq == 1001
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update business branding & UPI settings
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'upiId', 'updatedAt'])
+            && incoming().nextLedgerSeq == existing().nextLedgerSeq
+          ) ||
+          // Action 2: Atomically increment ledger sequence counter
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['nextLedgerSeq', 'updatedAt'])
+            && incoming().nextLedgerSeq == existing().nextLedgerSeq + 1
+          )
+        );
+
+      allow delete: if false;
+
+      // ---------------------------------------------------------
+      // 2. Private QR Image Asset (/users/{userId}/private/{assetId})
+      // ---------------------------------------------------------
+      match /private/{assetId} {
+        allow get: if isOwner(userId) && isValidId(userId) && assetId == 'qr_asset';
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && assetId == 'qr_asset'
+          && isValidQrAsset(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(userProfilePath(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && assetId == 'qr_asset'
+          && isValidQrAsset(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['qrDataUrl', 'fileName', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && assetId == 'qr_asset';
+      }
+
+      // ---------------------------------------------------------
+      // 3. Receiving Bank Accounts (/users/{userId}/banks/{bankId})
+      // ---------------------------------------------------------
+      match /banks/{bankId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(bankId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bankId)
+          && isValidBankAccount(incoming(), userId, bankId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(userProfilePath(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bankId)
+          && isValidBankAccount(incoming(), userId, bankId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Edit bank details
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'accountHint', 'isDefault', 'updatedAt']) ||
+            // Action 2: Toggle default bank flag
+            incoming().diff(existing()).affectedKeys().hasOnly(['isDefault', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(bankId);
+      }
+
+      // ---------------------------------------------------------
+      // 4. Client Ledger Accounts (/users/{userId}/clients/{clientId})
+      // ---------------------------------------------------------
+      match /clients/{clientId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(clientId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(clientId)
+          && isValidClientLedger(incoming(), userId, clientId)
+          && 'durationDays' in incoming()
+          && incoming().totalPaid == 0
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(userProfilePath(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(clientId)
+          && isValidClientLedger(incoming(), userId, clientId)
+          // Terminal state lock: once settled, no further mutations allowed
+          && existing().status == 'active'
+          // Immutable core fields
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().ledgerId == existing().ledgerId
+          && incoming().principalAmount == existing().principalAmount
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Record partial or full repayment
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['totalPaid', 'status', 'updatedAt'])
+              && incoming().totalPaid > existing().totalPaid
+            ) ||
+            // Action 2: Update editable client metadata while active
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'fullName', 'mobile', 'email', 'interestRate', 'durationDays', 'repaymentMode', 'clientUpiId', 'notes', 'updatedAt'
+              ])
+              && incoming().totalPaid == existing().totalPaid
+              && incoming().status == existing().status
+            )
+          );
+
+        // Only allow deleting mistaken entries with zero recorded payments
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(clientId)
+          && existing().totalPaid == 0;
+      }
+
+      // ---------------------------------------------------------
+      // 5. Repayment History (/users/{userId}/payments/{paymentId})
+      // ---------------------------------------------------------
+      match /payments/{paymentId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(paymentId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(paymentId)
+          && isValidPaymentRecord(incoming(), userId, paymentId)
+          && incoming().createdAt == request.time
+          // Master Gate & Atomicity Guarantee: parent client must exist, be active, and atomically increase totalPaid
+          && exists(clientDocPath(userId, incoming().clientId))
+          && get(clientDocPath(userId, incoming().clientId)).data.status == 'active'
+          && getAfter(clientDocPath(userId, incoming().clientId)).data.totalPaid > get(clientDocPath(userId, incoming().clientId)).data.totalPaid;
+
+        // Payments are immutable financial audit entries
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

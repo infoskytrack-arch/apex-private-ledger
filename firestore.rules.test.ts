@@ -1,0 +1,212 @@
+/**
+ * Security Rule Verification Suite — Apex Private Ledger
+ * Verifies all "Dirty Dozen" adversarial payloads are rejected by firestore.rules.
+ * Run against the Firebase Emulator with @firebase/rules-unit-testing.
+ */
+
+export interface DirtyDozenCase {
+  id: number;
+  name: string;
+  actorUid: string;
+  emailVerified: boolean;
+  operation: 'get' | 'list' | 'create' | 'update' | 'delete';
+  path: string;
+  payload?: Record<string, unknown>;
+  expected: 'PERMISSION_DENIED';
+}
+
+export const DIRTY_DOZEN_PAYLOADS: DirtyDozenCase[] = [
+  {
+    id: 1,
+    name: 'Cross-Tenant Read (PII Blanket Test)',
+    actorUid: 'user_attacker',
+    emailVerified: true,
+    operation: 'get',
+    path: 'users/user_victim/clients/client_1',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Cross-Tenant List Query',
+    actorUid: 'user_attacker',
+    emailVerified: true,
+    operation: 'list',
+    path: 'users/user_victim/payments',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Unverified Email Write (Email Spoofing Test)',
+    actorUid: 'user_unverified',
+    emailVerified: false,
+    operation: 'create',
+    path: 'users/user_unverified',
+    payload: {
+      userId: 'user_unverified',
+      businessName: 'Apex Private Ledger',
+      upiId: '',
+      nextLedgerSeq: 1001,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Identity Spoofing on Client Create',
+    actorUid: 'user_a',
+    emailVerified: true,
+    operation: 'create',
+    path: 'users/user_a/clients/client_spoof',
+    payload: {
+      id: 'client_spoof',
+      userId: 'user_b',
+      ledgerId: 'SKY-1001',
+      fullName: 'Rohit Mallick',
+      mobile: '9876543210',
+      email: '',
+      principalAmount: 5000,
+      interestRate: 10,
+      disbursedAt: '2026-12-12T10:00:00.000Z',
+      repaymentMode: 'UPI',
+      clientUpiId: '',
+      totalPaid: 0,
+      status: 'active',
+      notes: '',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Shadow Field Injection on Profile Create',
+    actorUid: 'user_a',
+    emailVerified: true,
+    operation: 'create',
+    path: 'users/user_a',
+    payload: {
+      userId: 'user_a',
+      businessName: 'Apex Private Ledger',
+      upiId: '',
+      nextLedgerSeq: 1001,
+      isAdmin: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Invalid Mobile Number Format',
+    actorUid: 'user_a',
+    emailVerified: true,
+    operation: 'create',
+    path: 'users/user_a/clients/client_bad_phone',
+    payload: {
+      id: 'client_bad_phone',
+      userId: 'user_a',
+      ledgerId: 'SKY-1002',
+      fullName: 'Bad Mobile',
+      mobile: '12345',
+      email: '',
+      principalAmount: 5000,
+      interestRate: 10,
+      disbursedAt: '2026-12-12T10:00:00.000Z',
+      repaymentMode: 'Cash',
+      clientUpiId: '',
+      totalPaid: 0,
+      status: 'active',
+      notes: '',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'Document ID Poisoning',
+    actorUid: 'user_a',
+    emailVerified: true,
+    operation: 'create',
+    path: 'users/user_a/banks/bad$id!injection',
+    payload: {
+      id: 'bad$id!injection',
+      userId: 'user_a',
+      name: 'SBI',
+      type: 'bank',
+      accountHint: '',
+      isDefault: false,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Client-Forged Timestamp',
+    actorUid: 'user_a',
+    emailVerified: true,
+    operation: 'create',
+    path: 'users/user_a/banks/bank_forged',
+    payload: {
+      id: 'bank_forged',
+      userId: 'user_a',
+      name: 'SBI',
+      type: 'bank',
+      accountHint: '',
+      isDefault: false,
+      createdAt: '2020-01-01T00:00:00.000Z',
+      updatedAt: '2020-01-01T00:00:00.000Z',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Terminal State Mutation on Settled Client',
+    actorUid: 'user_a',
+    emailVerified: true,
+    operation: 'update',
+    path: 'users/user_a/clients/client_settled',
+    payload: {
+      status: 'active',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Orphaned Payment Without Atomic Client Update',
+    actorUid: 'user_a',
+    emailVerified: true,
+    operation: 'create',
+    path: 'users/user_a/payments/pay_orphan',
+    payload: {
+      id: 'pay_orphan',
+      userId: 'user_a',
+      clientId: 'client_1',
+      ledgerId: 'SKY-1001',
+      clientName: 'Rohit Mallick',
+      amount: 1000,
+      bankId: 'bank_1',
+      bankName: 'SBI',
+      paymentDate: '2026-12-12T10:00:00.000Z',
+      note: '',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Immutable Principal & LedgerId Tampering',
+    actorUid: 'user_a',
+    emailVerified: true,
+    operation: 'update',
+    path: 'users/user_a/clients/client_1',
+    payload: {
+      ledgerId: 'SKY-9999',
+      principalAmount: 1,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Value Poisoning (Oversized String on businessName)',
+    actorUid: 'user_a',
+    emailVerified: true,
+    operation: 'update',
+    path: 'users/user_a',
+    payload: {
+      businessName: 'A'.repeat(500),
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+];

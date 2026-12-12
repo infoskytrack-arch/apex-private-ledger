@@ -1,0 +1,6 @@
+{
+  "name": "Apex Private Ledger",
+  "description": "Private Credit & Repayment Management System for tracking disbursements, 30-day return cycles, bank-wise collections, and dynamic UPI QR statements.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
